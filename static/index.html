@@ -1,0 +1,97 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0F5C4D">
+<link rel="manifest" href="/manifest.json"><title>Bus Timing Tracker</title>
+<style>
+:root{--bg:#EAF1EE;--ink:#12231E;--g:#0F5C4D;--a:#F2A900;--red:#B4411B;--card:#fff;--mute:#5B6E68;--line:#CBD8D3}
+@media(prefers-color-scheme:dark){:root{--bg:#0E1A17;--ink:#E6F0EC;--card:#16262A;--mute:#9DB1AA;--line:#2B403B;--g:#3FB59B}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:560px;margin:0 auto;padding:16px 16px 96px}
+h1{font-size:1.5rem;margin:0 0 4px}h2{font-size:1.1rem;margin:20px 0 8px}p{margin:0}.mute{color:var(--mute);font-size:.9rem}
+button,input,select{font:inherit;color:inherit}
+input,select{width:100%;padding:13px 14px;border:1.5px solid var(--line);border-radius:12px;background:var(--card);margin:6px 0}
+input:focus,select:focus,button:focus-visible{outline:3px solid var(--a);outline-offset:1px}
+label{display:block;font-weight:600;margin-top:10px;font-size:.92rem}
+.btn{width:100%;padding:14px;border:0;border-radius:12px;background:var(--g);color:#fff;font-weight:700;cursor:pointer;margin-top:12px}
+.btn.alt{background:var(--a);color:#12231E}.btn.ghost{background:none;border:1.5px solid var(--line);color:var(--ink)}
+.seg{display:flex;background:var(--card);border-radius:14px;padding:4px;border:1.5px solid var(--line);margin:16px 0}
+.seg button{flex:1;padding:11px;border:0;border-radius:10px;background:none;font-weight:700;cursor:pointer;color:var(--mute)}
+.seg button.on{background:var(--g);color:#fff}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}
+.chip{background:var(--a);color:#12231E;font-weight:800;border-radius:99px;padding:7px 14px;white-space:nowrap}
+.bus{display:flex;background:var(--card);border-radius:16px;margin:12px 0;overflow:hidden;border:1.5px solid var(--line)}
+.bus .main{flex:1;padding:14px;display:flex;gap:12px;align-items:center;min-width:0}
+.pic{width:56px;height:56px;border-radius:14px;background:var(--g) center/cover;color:#fff;display:grid;place-items:center;font-weight:800;flex:none}
+.tag{display:inline-block;font-size:.78rem;font-weight:700;padding:2px 9px;border-radius:99px;background:var(--bg);margin-top:3px}
+.tag.govt{background:#D7F0E5;color:#0B5A3C}.tag.private{background:#FFE9B8;color:#6B4A00}
+.stub{width:112px;border-left:2.5px dashed var(--line);padding:12px 10px;background:var(--bg);display:flex;flex-direction:column;justify-content:center;font-size:.85rem}
+.stub .lock{font-weight:800}.times div{display:flex;justify-content:space-between;gap:6px;padding:1px 0}
+.late{color:var(--red);font-weight:700}.ok{color:var(--g);font-weight:700}
+.fab{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;width:min(528px,calc(100% - 32px));box-shadow:0 8px 24px rgba(0,0,0,.25)}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:flex-end;justify-content:center;z-index:5}
+.sheet.show{display:flex}.sheet>div{background:var(--bg);width:100%;max-width:560px;border-radius:22px 22px 0 0;padding:20px 16px 28px;max-height:92vh;overflow:auto}
+#toast{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:11px 18px;border-radius:12px;display:none;z-index:9;max-width:90%}
+.empty{text-align:center;padding:28px 8px;color:var(--mute)}
+</style></head><body><div class="wrap" id="app"></div><div id="toast"></div>
+<div class="sheet" id="sheet"><div id="sheetbody"></div></div>
+<script>
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js');
+const $=s=>document.querySelector(s);let S={token:localStorage.token,user:null,routes:[],rid:null,data:null,times:null,role:'public',mode:'login'};
+const esc=t=>String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t.h);t.h=setTimeout(()=>t.style.display='none',3500)}
+async function api(p,o={}){o.headers=o.headers||{};if(S.token)o.headers.Authorization='Bearer '+S.token;
+ if(o.json){o.body=JSON.stringify(o.json);o.headers['Content-Type']='application/json';o.method='POST'}
+ const r=await fetch('/api'+p,o);const d=await r.json().catch(()=>({}));
+ if(r.status==401&&S.user){logout();throw 0}
+ if(!r.ok){toast(d.detail||'Something went wrong');throw d}return d}
+function logout(){localStorage.removeItem('token');S.token=null;S.user=null;authView()}
+function authView(){const d=S.role=='driver';$('#app').innerHTML=`<h1>Bus Timing Tracker</h1><p class="mute">Know when your bus really arrives. Share what you see and earn credits.</p>
+<div class="seg"><button class="${d?'':'on'}" onclick="S.role='public';authView()">Passenger</button><button class="${d?'on':''}" onclick="S.role='driver';authView()">Bus driver</button></div>
+${S.mode=='signup'?'<label>Your name</label><input id="n" autocomplete="name">':''}
+<label>Phone number</label><input id="ph" inputmode="tel" autocomplete="tel"><label>Password</label><input id="pw" type="password" autocomplete="current-password">
+${d&&S.mode=='signup'?'<p class="mute">Driver accounts are checked by an admin before you can log.</p>':''}
+<button class="btn" onclick="auth()">${S.mode=='login'?'Log in':'Create account'}</button>
+<button class="btn ghost" onclick="S.mode=S.mode=='login'?'signup':'login';authView()">${S.mode=='login'?'New here? Create an account':'Have an account? Log in'}</button>
+${S.mode=='signup'&&!d?'<p class="mute" style="margin-top:12px">You get 3 free credits to start.</p>':''}`}
+async function auth(){const j={phone:$('#ph').value.trim(),password:$('#pw').value,role:S.role,name:$('#n')?$('#n').value.trim():''};
+ const d=await api('/'+S.mode,{json:j});S.token=d.token;localStorage.token=d.token;S.user=d.user;await boot()}
+async function boot(){if(!S.token)return authView();try{S.user=await api('/me');S.routes=await api('/routes')}catch(e){return authView()}
+ S.rid=S.rid||(S.routes[0]&&S.routes[0].id);await load();}
+async function load(){if(!S.rid)return home();S.data=await api('/routes/'+S.rid+'/buses');S.times=null;
+ if(S.data.unlocked)S.times=await api('/routes/'+S.rid+'/timings');home()}
+function home(){const u=S.user,adm=u.role=='admin';
+ $('#app').innerHTML=`<div class="top"><div><h1>Hi, ${esc(u.name)}</h1><p class="mute">${u.role=='driver'?'Driver':adm?'Admin':'Passenger'}</p></div>
+ <div><span class="chip">${u.credits} credits</span> <button class="btn ghost" style="width:auto;padding:7px 12px;margin:0" onclick="logout()">Log out</button></div></div>
+ <label>Route</label><select onchange="S.rid=+this.value;load()">${S.routes.map(r=>`<option value="${r.id}" ${r.id==S.rid?'selected':''}>${esc(r.name)}</option>`).join('')}</select>
+ <h2>Buses on this route</h2>${busList()}
+ <button class="btn ghost" onclick="addBusSheet()">+ Add a bus</button>${adm?'<div id="adm"></div>':''}
+ ${u.role=='driver'&&!u.approved?'<p class="mute" style="margin-top:12px">Your driver account is waiting for approval.</p>':''}
+ <button class="btn alt fab" onclick="logSheet()">I see a bus now - log it</button>`;if(adm)adminPanel()}
+function busList(){const b=S.data.buses;if(!b.length)return'<div class="empty">No buses yet. Add the first one.</div>';
+ return b.map(x=>{const t=S.times&&S.times.find(y=>y.bus.id==x.id);
+ const pic=x.photo?`style="background-image:url(${x.photo})"`:'';
+ const stub=S.data.unlocked&&t?`<div class="stub times">${t.stops.map(s=>`<div><span>${esc(s.name.split(' ')[0])}</span><b>${s.expected||s.usual||'-'}</b></div>`).join('')}
+ ${t.status?`<div class="${t.status.delay>5?'late':'ok'}" style="margin-top:4px">${t.status.delay>5?t.status.delay+' min late':'On time'}</div>`:''}</div>`
+ :`<div class="stub"><span class="lock">Timings locked</span><button class="btn" style="margin-top:6px;padding:8px" onclick="unlock()">Use 1 credit</button></div>`;
+ return`<div class="bus"><div class="main"><div class="pic" ${pic}>${x.photo?'':esc(x.name[0].toUpperCase())}</div><div style="min-width:0"><b>${esc(x.name)}</b>
+ <div class="mute">${x.number?esc(x.number):'No number added'}</div>${x.type?`<span class="tag ${x.type}">${x.type=='govt'?'Government':'Private'}</span>`:''}</div></div>${stub}</div>`}).join('')}
+async function unlock(){if(!confirm('Use 1 credit to see timings for this route for 24 hours?'))return;const d=await api('/routes/'+S.rid+'/unlock',{method:'POST'});S.user.credits=d.credits;await load()}
+function sheet(h){$('#sheetbody').innerHTML=h;$('#sheet').classList.add('show')}
+$('#sheet').onclick=e=>{if(e.target.id=='sheet')$('#sheet').classList.remove('show')};
+function logSheet(){const r=S.routes.find(x=>x.id==S.rid);const n=new Date(),hm=n.toTimeString().slice(0,5);
+ sheet(`<h1>Log a bus</h1><p class="mute">Stand near the stop. Honest logs earn credits.</p>
+ <label>Bus name *</label><select id="lb">${S.data.buses.map(b=>`<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select>
+ <label>Stop name *</label><select id="ls">${r.stops.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select>
+ <label>Time *</label><input id="lt" type="time" value="${hm}"><label>Date (optional)</label><input id="ld" type="date">
+ <button class="btn" onclick="sendLog()">Send log</button>`)}
+function sendLog(){const go=(la,ln)=>api('/logs',{json:{bus_id:+$('#lb').value,stop_id:+$('#ls').value,time:$('#lt').value,date:$('#ld').value||null,lat:la,lng:ln}})
+ .then(async d=>{toast(d.message);S.user.credits=d.credits;$('#sheet').classList.remove('show');await load()}).catch(()=>{});
+ navigator.geolocation?navigator.geolocation.getCurrentPosition(p=>go(p.coords.latitude,p.coords.longitude),()=>go(null,null),{enableHighAccuracy:true,timeout:8000}):go(null,null)}
+function addBusSheet(){sheet(`<h1>Add a bus</h1><label>Bus name *</label><input id="bn"><label>Bus number (optional)</label><input id="bu">
+ <label>Type (optional)</label><select id="bt"><option value="">Not sure</option><option value="govt">Government</option><option value="private">Private</option></select>
+ <label>Photo (optional)</label><input id="bp" type="file" accept="image/*"><button class="btn" onclick="saveBus()">Save bus</button>`)}
+async function saveBus(){const f=new FormData();f.append('name',$('#bn').value);f.append('route_id',S.rid);f.append('number',$('#bu').value);f.append('type',$('#bt').value);
+ if($('#bp').files[0])f.append('photo',$('#bp').files[0]);await api('/buses',{method:'POST',body:f});$('#sheet').classList.remove('show');toast('Bus added');await load()}
+async function adminPanel(){const d=await api('/admin/drivers');$('#adm').innerHTML=`<h2>Drivers waiting for approval</h2>`+(d.length?d.map(x=>`<div class="bus"><div class="main"><b>${esc(x.name)}</b><span class="mute">${esc(x.phone)}</span></div><button class="btn" style="width:auto;margin:8px" onclick="approve(${x.id})">Approve</button></div>`).join(''):'<p class="mute">No one is waiting.</p>')}
+async function approve(i){await api('/admin/drivers/'+i+'/approve',{method:'POST'});adminPanel()}
+boot();
+</script></body></html>
