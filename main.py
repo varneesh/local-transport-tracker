@@ -12,23 +12,22 @@ from sqlalchemy.orm import declarative_base, sessionmaker, Session
 SECRET = os.getenv("SECRET_KEY", "change-me-in-production")
 REQUIRE_GPS = os.getenv("REQUIRE_GPS", "1") == "1"   # set 0 to test indoors
 GPS_RADIUS_M, CONFIRM_MIN, PLAUSIBLE_MIN, DAILY_LIMIT = 500, 10, 20, 30
-import os
-
 DATABASE_URL = os.getenv("DATABASE_URL")
 
 if not DATABASE_URL:
-    raise ValueError("DATABASE_URL environment variable is missing")
+    raise RuntimeError("DATABASE_URL environment variable is missing")
 
-DATABASE_URL = DATABASE_URL.replace(
-    "postgresql://",
-    "postgresql+psycopg://",
-    1
-)
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)
+elif DATABASE_URL.startswith("postgresql://") and "+psycopg" not in DATABASE_URL:
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
 
 engine = create_engine(
     DATABASE_URL,
-    pool_pre_ping=True
+    pool_pre_ping=True,
+    connect_args={"connect_timeout": 10},
 )
+
 
 SessionLocal = sessionmaker(bind=engine)
 Base = declarative_base()
