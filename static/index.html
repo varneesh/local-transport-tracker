@@ -82,14 +82,20 @@ function logSheet(){
  const r=S.routes.find(x=>x.id==S.rid);
  const n=new Date(),hm=n.toTimeString().slice(0,5);
 
- sheet(`<h1>Log a bus</h1>
- <p class="mute">Choose an existing suggestion or type a new name.</p>
+ sheet(`<h1>Log or add a bus</h1>
+ <p class="mute">Pick an existing bus/stop or type a new one to create it while logging.</p>
 
  <label>Bus name *</label>
  <input id="lb" list="busOptions" placeholder="Enter bus name" autocomplete="off">
  <datalist id="busOptions">
  ${S.data.buses.map(b=>`<option value="${esc(b.name)}">`).join('')}
  </datalist>
+
+ <label>Bus number (optional, for new bus)</label>
+ <input id="lnum" placeholder="e.g. TN 30 N 1234">
+
+ <label>Bus type (optional, for new bus)</label>
+ <select id="ltype"><option value="">Not sure</option><option value="govt">Government</option><option value="private">Private</option></select>
 
  <label>Stop name *</label>
  <input id="ls" list="stopOptions" placeholder="Enter stop name" autocomplete="off">
@@ -105,12 +111,14 @@ function logSheet(){
  <label>Date (optional)</label>
  <input id="ld" type="date">
 
- <button class="btn" onclick="sendLog()">Send log</button>`);
+ <button class="btn" onclick="sendLog()">Save & log</button>`);
 }
 
 function sendLog(){
  const busName=$('#lb').value.trim();
  const stopName=$('#ls').value.trim();
+ const busNumber=$('#lnum').value.trim()||null;
+ const busType=$('#ltype').value||null;
 
  if(!busName || !stopName){
    toast('Enter both bus name and stop name');
@@ -120,6 +128,8 @@ function sendLog(){
  const go=(la,ln)=>api('/logs',{
    json:{
      bus_name:busName,
+     bus_number:busNumber,
+     bus_type:busType,
      stop_name:stopName,
      route_id:S.rid,
      time:$('#lt').value,
@@ -142,12 +152,6 @@ function sendLog(){
    )
  : go(null,null);
 }
-
-function addBusSheet(){sheet(`<h1>Add a bus</h1><label>Bus name *</label><input id="bn"><label>Bus number (optional)</label><input id="bu">
- <label>Type (optional)</label><select id="bt"><option value="">Not sure</option><option value="govt">Government</option><option value="private">Private</option></select>
- <label>Photo (optional)</label><input id="bp" type="file" accept="image/*"><button class="btn" onclick="saveBus()">Save bus</button>`)}
-async function saveBus(){const f=new FormData();f.append('name',$('#bn').value);f.append('route_id',S.rid);f.append('number',$('#bu').value);f.append('type',$('#bt').value);
- if($('#bp').files[0])f.append('photo',$('#bp').files[0]);await api('/buses',{method:'POST',body:f});$('#sheet').classList.remove('show');toast('Bus added');await load()}
 async function adminPanel(){const d=await api('/admin/drivers');$('#adm').innerHTML=`<h2>Drivers waiting for approval</h2>`+(d.length?d.map(x=>`<div class="bus"><div class="main"><b>${esc(x.name)}</b><span class="mute">${esc(x.phone)}</span></div><button class="btn" style="width:auto;margin:8px" onclick="approve(${x.id})">Approve</button></div>`).join(''):'<p class="mute">No one is waiting.</p>')}
 async function approve(i){await api('/admin/drivers/'+i+'/approve',{method:'POST'});adminPanel()}
 boot();
