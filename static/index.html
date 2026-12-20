@@ -77,15 +77,72 @@ function busList(){const b=S.data.buses;if(!b.length)return'<div class="empty">N
 async function unlock(){if(!confirm('Use 1 credit to see timings for this route for 24 hours?'))return;const d=await api('/routes/'+S.rid+'/unlock',{method:'POST'});S.user.credits=d.credits;await load()}
 function sheet(h){$('#sheetbody').innerHTML=h;$('#sheet').classList.add('show')}
 $('#sheet').onclick=e=>{if(e.target.id=='sheet')$('#sheet').classList.remove('show')};
-function logSheet(){const r=S.routes.find(x=>x.id==S.rid);const n=new Date(),hm=n.toTimeString().slice(0,5);
- sheet(`<h1>Log a bus</h1><p class="mute">Stand near the stop. Honest logs earn credits.</p>
- <label>Bus name *</label><select id="lb">${S.data.buses.map(b=>`<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select>
- <label>Stop name *</label><select id="ls">${r.stops.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select>
- <label>Time *</label><input id="lt" type="time" value="${hm}"><label>Date (optional)</label><input id="ld" type="date">
- <button class="btn" onclick="sendLog()">Send log</button>`)}
-function sendLog(){const go=(la,ln)=>api('/logs',{json:{bus_id:+$('#lb').value,stop_id:+$('#ls').value,time:$('#lt').value,date:$('#ld').value||null,lat:la,lng:ln}})
- .then(async d=>{toast(d.message);S.user.credits=d.credits;$('#sheet').classList.remove('show');await load()}).catch(()=>{});
- navigator.geolocation?navigator.geolocation.getCurrentPosition(p=>go(p.coords.latitude,p.coords.longitude),()=>go(null,null),{enableHighAccuracy:true,timeout:8000}):go(null,null)}
+
+function logSheet(){
+ const r=S.routes.find(x=>x.id==S.rid);
+ const n=new Date(),hm=n.toTimeString().slice(0,5);
+
+ sheet(`<h1>Log a bus</h1>
+ <p class="mute">Choose an existing suggestion or type a new name.</p>
+
+ <label>Bus name *</label>
+ <input id="lb" list="busOptions" placeholder="Enter bus name" autocomplete="off">
+ <datalist id="busOptions">
+ ${S.data.buses.map(b=>`<option value="${esc(b.name)}">`).join('')}
+ </datalist>
+
+ <label>Stop name *</label>
+ <input id="ls" list="stopOptions" placeholder="Enter stop name" autocomplete="off">
+ <datalist id="stopOptions">
+ ${r.stops.map(s=>`<option value="${esc(s.name)}">`).join('')}
+ </datalist>
+
+ <p class="mute">For a new stop, allow GPS access so its location can be saved.</p>
+
+ <label>Time *</label>
+ <input id="lt" type="time" value="${hm}">
+
+ <label>Date (optional)</label>
+ <input id="ld" type="date">
+
+ <button class="btn" onclick="sendLog()">Send log</button>`);
+}
+
+function sendLog(){
+ const busName=$('#lb').value.trim();
+ const stopName=$('#ls').value.trim();
+
+ if(!busName || !stopName){
+   toast('Enter both bus name and stop name');
+   return;
+ }
+
+ const go=(la,ln)=>api('/logs',{
+   json:{
+     bus_name:busName,
+     stop_name:stopName,
+     route_id:S.rid,
+     time:$('#lt').value,
+     date:$('#ld').value||null,
+     lat:la,
+     lng:ln
+   }
+ }).then(async d=>{
+   toast(d.message);
+   S.user.credits=d.credits;
+   $('#sheet').classList.remove('show');
+   await load();
+ }).catch(()=>{});
+
+ navigator.geolocation
+ ? navigator.geolocation.getCurrentPosition(
+     p=>go(p.coords.latitude,p.coords.longitude),
+     ()=>go(null,null),
+     {enableHighAccuracy:true,timeout:8000}
+   )
+ : go(null,null);
+}
+
 function addBusSheet(){sheet(`<h1>Add a bus</h1><label>Bus name *</label><input id="bn"><label>Bus number (optional)</label><input id="bu">
  <label>Type (optional)</label><select id="bt"><option value="">Not sure</option><option value="govt">Government</option><option value="private">Private</option></select>
  <label>Photo (optional)</label><input id="bp" type="file" accept="image/*"><button class="btn" onclick="saveBus()">Save bus</button>`)}
