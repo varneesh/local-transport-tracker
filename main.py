@@ -66,7 +66,11 @@ class Tx(Base):
     __tablename__ = "credit_tx"
     id = Column(Integer, primary_key=True); user_id = Column(Integer); amount = Column(Integer)
     reason = Column(String); at = Column(DateTime, default=dt.datetime.utcnow)
-Base.metadata.create_all(engine)
+try:
+    Base.metadata.create_all(engine)
+except Exception as exc:
+    print(f"WARN: create_all failed at import time: {exc}")
+
 
 def hpw(p, salt=None):
     salt = salt or os.urandom(8).hex()
