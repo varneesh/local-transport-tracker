@@ -63,7 +63,7 @@ function home(){const u=S.user,adm=u.role=='admin';
  <div><span class="chip">${u.credits} credits</span> <button class="btn ghost" style="width:auto;padding:7px 12px;margin:0" onclick="logout()">Log out</button></div></div>
  <label>Route</label><select onchange="S.rid=+this.value;load()">${S.routes.map(r=>`<option value="${r.id}" ${r.id==S.rid?'selected':''}>${esc(r.name)}</option>`).join('')}</select>
  <h2>Buses on this route</h2>${busList()}
- <button class="btn ghost" onclick="addBusSheet()">+ Add a bus</button>${adm?'<div id="adm"></div>':''}
+  ${adm?'<div id="adm"></div>':''}
  ${u.role=='driver'&&!u.approved?'<p class="mute" style="margin-top:12px">Your driver account is waiting for approval.</p>':''}
  <button class="btn alt fab" onclick="logSheet()">I see a bus now - log it</button>`;if(adm)adminPanel()}
 function busList(){const b=S.data.buses;if(!b.length)return'<div class="empty">No buses yet. Add the first one.</div>';
