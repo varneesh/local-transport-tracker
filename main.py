@@ -271,11 +271,16 @@ def add_bus(
             route_id=route_id
         )
 
-        s.add(b)
-        s.commit()
-        s.refresh(b)
+       s.add(b)
+credit(s, u, 1, "new bus")
+s.commit()
+s.refresh(b)
 
-        return {"id": b.id}
+return {
+    "id": b.id,
+    "credits": u.credits,
+    "message": "New bus added successfully! +1 credit earned."
+}
 
     except Exception:
         s.rollback()
@@ -303,22 +308,79 @@ def unlock(rid: int, s: Session = Depends(db), u: User = Depends(me)):
     if u.credits < 1: raise HTTPException(402, "No credits left. Log a bus arrival to earn more")
     credit(s, u, -1, f"unlock route {rid}"); s.add(Unlock(user_id=u.id, route_id=rid, expires=dt.datetime.utcnow() + dt.timedelta(hours=24)))
     s.commit(); return {"ok": True, "credits": u.credits}
+
 @app.get("/api/routes/{rid}/timings")
 def timings(rid: int, s: Session = Depends(db), u: User = Depends(me)):
-    if not unlocked(s, u, rid): raise HTTPException(402, "Unlock this route with 1 credit to see timings")
-    today = dt.date.today(); dtype = daytype(today); rs = s.query(RouteStop).filter_by(route_id=rid).order_by(RouteStop.ord).all(); out = []
+    if not unlocked(s, u, rid):
+        raise HTTPException(
+            402,
+            "Unlock this route with 1 credit to see timings"
+        )
+
+    today = dt.date.today()
+    dtype = daytype(today)
+
+    rs = (
+        s.query(RouteStop)
+        .filter_by(route_id=rid)
+        .order_by(RouteStop.ord)
+        .all()
+    )
+
+    out = []
+
     for b in s.query(Bus).filter_by(route_id=rid):
-        stops, last = [], None
+        stops = []
+        last = None
+
         for x in rs:
             med, n = learned(s, b.id, x.stop_id, dtype)
-            stops.append(dict(stop_id=x.stop_id, name=s.get(Stop, x.stop_id).name, usual=fmt(med), samples=n))
-            lg = s.query(Log).filter_by(bus_id=b.id, stop_id=x.stop_id, log_date=today, status="verified").order_by(Log.t.desc()).first()
-            if lg and med is not None and (last is None or x.ord > last[0]): last = (x.ord, mins(lg.t) - med, lg.t, stops[-1]["name"])
-        if last:   # delay prediction: carry the latest delay forward using usual travel times
+
+            stop = s.get(Stop, x.stop_id)
+
+            lg = s.query(Log).filter(
+                Log.bus_id == b.id,
+                Log.stop_id == x.stop_id,
+                Log.log_date == today,
+                Log.status == "verified"
+            ).order_by(Log.created_at.desc()).first()
+
+            stops.append(dict(
+                stop_id=x.stop_id,
+                name=stop.name if stop else "Unknown stop",
+                usual=fmt(med),
+                last_seen=lg.t if lg else None,
+                samples=n
+            ))
+
+            if lg and med is not None:
+                if last is None or x.ord > last[0]:
+                    last = (
+                        x.ord,
+                        mins(lg.t) - med,
+                        lg.t,
+                        stop.name if stop else "Unknown stop"
+                    )
+
+        if last:
             for i, x in enumerate(rs):
-                if x.ord > last[0] and stops[i]["usual"]: stops[i]["expected"] = fmt(mins(stops[i]["usual"]) + max(last[1], 0))
-        out.append(dict(bus=bus_card(b), stops=stops, status=None if not last else dict(stop=last[3], at=last[2], delay=last[1])))
+                if x.ord > last[0] and stops[i]["usual"]:
+                    stops[i]["expected"] = fmt(
+                        mins(stops[i]["usual"]) + max(last[1], 0)
+                    )
+
+        out.append(dict(
+            bus=bus_card(b),
+            stops=stops,
+            status=None if not last else dict(
+                stop=last[3],
+                at=last[2],
+                delay=last[1]
+            )
+        ))
+
     return out
+
 
 class NewLog(BaseModel):
     bus_id: int | None = None; stop_id: int | None = None; route_id: int | None = None
@@ -471,14 +533,14 @@ def add_log(l: NewLog, s: Session = Depends(db), u: User = Depends(me)):
                 if abs(mins(o.t) - mins(l.time)) <= CONFIRM_MIN:
                     status = "verified"
 
+                  
                     if o.status == "pending":
                         o.status = "verified"
                         ou = s.get(User, o.user_id)
 
                         if ou:
-                            credit(s, ou, 1, "log confirmed")
                             ou.reliability += 0.05
-                            o.credited = True
+                            o.credited = False
 
         row = Log(
             bus_id=b.id,
@@ -494,10 +556,11 @@ def add_log(l: NewLog, s: Session = Depends(db), u: User = Depends(me)):
         )
 
         if status == "verified":
-            credit(s, u, 2 if w == 3 else 1, "verified log")
-            u.reliability += 0.05
-            row.credited = True
+    u.reliability += 0.05
+    row.credited = False
 
+if new_bus_created:
+    credit(s, u, 1, "new bus")
         if new_bus_created:
             credit(s, u, 1, "new bus")
 
@@ -505,12 +568,12 @@ def add_log(l: NewLog, s: Session = Depends(db), u: User = Depends(me)):
         s.commit()
 
         msg = (
-            "New bus added (+1 credit)!"
+            "New bus added successfully! +1 credit earned."
             if new_bus_created
             else (
-                "Thanks! Credit added."
+                "Bus timing verified successfully."
                 if status == "verified"
-                else "Saved. You earn a credit once another person confirms it."
+                else "Saved. Your bus timing is waiting for confirmation."
             )
         )
 
