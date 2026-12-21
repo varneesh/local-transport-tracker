@@ -140,14 +140,24 @@ def routes(s: Session = Depends(db), u: User = Depends(me)):
         out.append(dict(id=r.id, name=r.name, stops=[dict(id=x.stop_id, name=s.get(Stop, x.stop_id).name) for x in rs]))
     return out
 class NewRoute(BaseModel):
-    name: str; stops: list[dict]   # [{name, lat, lng, mins}]
-@app.post("/api/admin/routes")
-def add_route(r: NewRoute, s: Session = Depends(db), _=Depends(admin)):
-    rt = Route(name=r.name); s.add(rt); s.flush()
+    name: str; stops: list[dict] = []   # [{name, lat, lng, mins}]
+def _create_route(r: NewRoute, s: Session, u: User | None = None):
+    if not r.name.strip(): raise HTTPException(400, "Route name is required")
+    rt = Route(name=r.name.strip()); s.add(rt); s.flush()
     for i, st in enumerate(r.stops):
         sp = Stop(name=st["name"], lat=st["lat"], lng=st["lng"]); s.add(sp); s.flush()
         s.add(RouteStop(route_id=rt.id, stop_id=sp.id, ord=i, mins=st.get("mins", 0)))
-    s.commit(); return {"id": rt.id}
+    if u is not None:
+        credit(s, u, 1, "new route")
+    s.commit()
+    return {"id": rt.id, "credits": u.credits if u is not None else None}
+@app.post("/api/routes")
+def create_route(r: NewRoute, s: Session = Depends(db), u: User = Depends(me)):
+    return _create_route(r, s, u)
+@app.post("/api/admin/routes")
+def add_route(r: NewRoute, s: Session = Depends(db), _=Depends(admin)):
+    return _create_route(r, s, None)
+
 @app.get("/api/admin/drivers")
 def pending(s: Session = Depends(db), _=Depends(admin)):
     return [dict(id=u.id, name=u.name, phone=u.phone) for u in s.query(User).filter_by(role="driver", approved=False)]
@@ -198,13 +208,29 @@ def timings(rid: int, s: Session = Depends(db), u: User = Depends(me)):
     return out
 
 class NewLog(BaseModel):
-    bus_id: int; stop_id: int; time: str; date: str | None = None; lat: float | None = None; lng: float | None = None
+    bus_id: int | None = None; stop_id: int | None = None; route_id: int | None = None
+    bus_name: str | None = None; bus_number: str | None = None; bus_type: str | None = None
+    stop_name: str | None = None; time: str; date: str | None = None; lat: float | None = None; lng: float | None = None
 @app.post("/api/logs")
 def add_log(l: NewLog, s: Session = Depends(db), u: User = Depends(me)):
     if not u.approved: raise HTTPException(403, "Your driver account is waiting for admin approval")
     try: day = dt.date.fromisoformat(l.date) if l.date else dt.date.today(); mins(l.time)
     except Exception: raise HTTPException(400, "Enter a valid time (HH:MM)")
-    b, st = s.get(Bus, l.bus_id), s.get(Stop, l.stop_id)
+    b = s.get(Bus, l.bus_id) if l.bus_id else None
+    if not b and l.bus_name and l.route_id:
+        b = s.query(Bus).filter(Bus.route_id == l.route_id, Bus.name.ilike(l.bus_name.strip())).first()
+        if not b:
+            b = Bus(name=l.bus_name.strip(), number=(l.bus_number or "").strip() or None, type=l.bus_type or None, route_id=l.route_id)
+            s.add(b); s.flush()
+    st = s.get(Stop, l.stop_id) if l.stop_id else None
+    if not st and l.stop_name:
+        st = s.query(Stop).filter(Stop.name.ilike(l.stop_name.strip())).first()
+        if not st:
+            if l.lat is None or l.lng is None: raise HTTPException(400, "Allow GPS to save a new stop")
+            st = Stop(name=l.stop_name.strip(), lat=l.lat, lng=l.lng); s.add(st); s.flush()
+            if l.route_id:
+                mx = s.query(RouteStop).filter_by(route_id=l.route_id).count()
+                s.add(RouteStop(route_id=l.route_id, stop_id=st.id, ord=mx, mins=0))
     if not b or not st: raise HTTPException(404, "Bus or stop not found")
     dist = hav(l.lat, l.lng, st.lat, st.lng) if l.lat is not None and l.lng is not None else None
     if REQUIRE_GPS and (dist is None or dist > GPS_RADIUS_M): raise HTTPException(400, "You must be near this stop to log it (turn on location)")
@@ -216,9 +242,9 @@ def add_log(l: NewLog, s: Session = Depends(db), u: User = Depends(me)):
     status = "verified" if w == 3 else "pending"
     if status == "pending":
         med, _ = learned(s, b.id, st.id, daytype(day))
-        if med is not None and abs(mins(l.time) - med) <= PLAUSIBLE_MIN: status = "verified"            # plausibility check
+        if med is not None and abs(mins(l.time) - med) <= PLAUSIBLE_MIN: status = "verified"
         for o in s.query(Log).filter(Log.bus_id == b.id, Log.stop_id == st.id, Log.log_date == day, Log.user_id != u.id, Log.status != "rejected"):
-            if abs(mins(o.t) - mins(l.time)) <= CONFIRM_MIN:                                              # cross-confirmation
+            if abs(mins(o.t) - mins(l.time)) <= CONFIRM_MIN:
                 status = "verified"
                 if o.status == "pending":
                     o.status = "verified"; ou = s.get(User, o.user_id); credit(s, ou, 1, "log confirmed"); ou.reliability += 0.05; o.credited = True
