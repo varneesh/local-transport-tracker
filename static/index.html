@@ -23,8 +23,13 @@ label{display:block;font-weight:600;margin-top:10px;font-size:.92rem}
 .pic{width:56px;height:56px;border-radius:14px;background:var(--g) center/cover;color:#fff;display:grid;place-items:center;font-weight:800;flex:none}
 .tag{display:inline-block;font-size:.78rem;font-weight:700;padding:2px 9px;border-radius:99px;background:var(--bg);margin-top:3px}
 .tag.govt{background:#D7F0E5;color:#0B5A3C}.tag.private{background:#FFE9B8;color:#6B4A00}
-.stub{width:112px;border-left:2.5px dashed var(--line);padding:12px 10px;background:var(--bg);display:flex;flex-direction:column;justify-content:center;font-size:.85rem}
-.stub .lock{font-weight:800}.times div{display:flex;justify-content:space-between;gap:6px;padding:1px 0}
+
+.stub{width:160px;min-width:160px;border-left:2.5px dashed var(--line);padding:12px 10px;background:var(--bg);display:flex;flex-direction:column;justify-content:center;font-size:.85rem}
+.stub .lock{font-weight:800}
+.times .stop-time{display:flex;flex-direction:column;gap:2px;padding:5px 0;border-bottom:1px solid var(--line)}
+.times .stop-time span{font-size:.78rem;overflow-wrap:anywhere}
+.times .stop-time b{font-size:.9rem}
+.late{color:var(--red);font-weight:700}.ok{color:var(--g);font-weight:700}
 .late{color:var(--red);font-weight:700}.ok{color:var(--g);font-weight:700}
 .fab{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;width:min(528px,calc(100% - 32px));box-shadow:0 8px 24px rgba(0,0,0,.25)}
 .sheet{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:flex-end;justify-content:center;z-index:5}
@@ -125,20 +130,107 @@ async function load(){S.routes=await api('/routes');if(!S.rid&&S.routes[0])S.rid
 function home(){const u=S.user,adm=u.role=='admin';
  $('#app').innerHTML=`<div class="top"><div><h1>Hi, ${esc(u.name)}</h1><p class="mute">${u.role=='driver'?'Driver':adm?'Admin':'Passenger'}</p></div>
  <div><span class="chip">${u.credits} credits</span> <button class="btn ghost" style="width:auto;padding:7px 12px;margin:0" onclick="logout()">Log out</button></div></div>
-  <div class="top" style="margin-top:10px"><label style="margin:0">Route</label><button class="btn ghost" style="width:auto;padding:5px 10px;margin:0" onclick="addRouteSheet()">+ Add route (+1 credit)</button></div>
- <select onchange="S.rid=+this.value;load()">${S.routes.map(r=>`<option value="${r.id}" ${r.id==S.rid?'selected':''}>${esc(r.name)}</option>`).join('')}</select>
- <h2>Buses on this route</h2>${busList()}
+ 
+  <div class="top" style="margin-top:10px">
+    <label style="margin:0">Route</label>
+    <button class="btn ghost"
+            style="width:auto;padding:5px 10px;margin:0"
+            onclick="addRouteSheet()">
+        + Add route
+    </button>
+  </div>
+
+  <select onchange="S.rid=+this.value;load()">
+    ${S.routes.map(r =>
+        `<option value="${r.id}" ${r.id==S.rid?'selected':''}>
+            ${esc(r.name)}
+        </option>`
+    ).join('')}
+  </select>
+
+  <p class="mute" style="margin-top:4px">
+    Earn credit by adding new bus on the route.
+  </p>
+
+  <h2>Buses on this route</h2>
+
   ${adm?'<div id="adm"></div>':''}
  ${u.role=='driver'&&!u.approved?'<p class="mute" style="margin-top:12px">Your driver account is waiting for approval.</p>':''}
  <button class="btn alt fab" onclick="logSheet()">I see a bus now - log it</button>`;if(adm)adminPanel()}
-function busList(){const b=S.data.buses;if(!b.length)return'<div class="empty">No buses yet. Add the first one.</div>';
- return b.map(x=>{const t=S.times&&S.times.find(y=>y.bus.id==x.id);const timingLabel=t?.stops?.length?t.stops.map(s=>s.expected||s.usual).filter(Boolean).join(', '):(t?'Scheduled':'No timings yet');
- const pic=x.photo?`style="background-image:url(${x.photo})"`:'';
- const stub=S.data.unlocked&&t?`<div class="stub times">${t.stops.map(s=>`<div><span>${esc(s.name.split(' ')[0])}</span><b>${s.expected||s.usual||'-'}</b></div>`).join('')}
- ${t.status?`<div class="${t.status.delay>5?'late':'ok'}" style="margin-top:4px">${t.status.delay>5?t.status.delay+' min late':'On time'}</div>`:''}</div>`
- :`<div class="stub"><span class="lock">Timings locked</span><button class="btn" style="margin-top:6px;padding:8px" onclick="unlock()">Use 1 credit</button></div>`;
- return`<div class="bus"><div class="main"><div class="pic" ${pic}>${x.photo?'':esc(x.name[0].toUpperCase())}</div><div style="min-width:0"><b>${esc(x.name)}</b>
- <div class="mute">${x.number?esc(x.number):'No number added'}</div>${x.type?`<span class="tag ${x.type}">${x.type=='govt'?'Government':'Private'}</span>`:''}</div></div>${stub}</div>`}).join('')}
+
+function busList() {
+    const b = S.data.buses;
+
+    if (!b.length) {
+        return '<div class="empty">No buses yet. Add the first one.</div>';
+    }
+
+    return b.map(x => {
+        const t = S.times && S.times.find(y => y.bus.id == x.id);
+
+        const pic = x.photo
+            ? `style="background-image:url(${x.photo})"`
+            : '';
+
+        const stub = S.data.unlocked && t
+            ? `<div class="stub times">
+                ${t.stops.map(s => {
+                    const timing =
+                        s.expected ||
+                        s.usual ||
+                        (s.last_seen ? 'Last ' + s.last_seen : 'No timing yet');
+
+                    return `
+                        <div class="stop-time">
+                            <span>${esc(s.name)}</span>
+                            <b>${esc(timing)}</b>
+                        </div>
+                    `;
+                }).join('')}
+
+                ${t.status ? `
+                    <div class="${t.status.delay > 5 ? 'late' : 'ok'}"
+                         style="margin-top:6px">
+                        ${t.status.delay > 5
+                            ? t.status.delay + ' min late'
+                            : 'On time'}
+                    </div>
+                ` : ''}
+            </div>`
+            : `<div class="stub">
+                <span class="lock">Timings locked</span>
+                <button class="btn"
+                        style="margin-top:6px;padding:8px"
+                        onclick="unlock()">
+                    Use 1 credit
+                </button>
+            </div>`;
+
+        return `
+            <div class="bus">
+                <div class="main">
+                    <div class="pic" ${pic}>
+                        ${x.photo ? '' : esc(x.name[0].toUpperCase())}
+                    </div>
+
+                    <div style="min-width:0">
+                        <b>${esc(x.name)}</b>
+                        <div class="mute">
+                            ${x.number ? esc(x.number) : 'No number added'}
+                        </div>
+                        ${x.type ? `
+                            <span class="tag ${x.type}">
+                                ${x.type == 'govt' ? 'Government' : 'Private'}
+                            </span>
+                        ` : ''}
+                    </div>
+                </div>
+
+                ${stub}
+            </div>
+        `;
+    }).join('');
+}
 async function unlock(){if(!confirm('Use 1 credit to see timings for this route for 24 hours?'))return;const d=await api('/routes/'+S.rid+'/unlock',{method:'POST'});S.user.credits=d.credits;await load()}
 function sheet(h){$('#sheetbody').innerHTML=`<button class="btn ghost" style="width:auto;padding:6px 12px;margin:0 0 10px" onclick="$('#sheet').classList.remove('show')">← Back</button>`+h;$('#sheet').classList.add('show')}
 $('#sheet').onclick=e=>{if(e.target.id=='sheet')$('#sheet').classList.remove('show')};
