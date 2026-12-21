@@ -42,7 +42,7 @@ async function api(p,o={}){o.headers=o.headers||{};if(S.token)o.headers.Authoriz
  if(o.json){o.body=JSON.stringify(o.json);o.headers['Content-Type']='application/json';o.method='POST'}
  const r=await fetch('/api'+p,o);const d=await r.json().catch(()=>({}));
  if(r.status==401&&S.user){logout();throw 0}
- if(!r.ok){toast(d.detail||'Something went wrong');throw d}return d}
+  if(!r.ok){const msg=Array.isArray(d.detail)?d.detail.map(x=>x.msg||x).join(', '):(typeof d.detail==='object'?JSON.stringify(d.detail):(d.detail||'Something went wrong'));toast(msg);throw d}return d}
 function logout(){localStorage.removeItem('token');S.token=null;S.user=null;authView()}
 function authView(){const d=S.role=='driver';$('#app').innerHTML=`<h1>Bus Timing Tracker</h1><p class="mute">Know when your bus really arrives. Share what you see and earn credits.</p>
 <div class="seg"><button class="${d?'':'on'}" onclick="S.role='public';authView()">Passenger</button><button class="${d?'on':''}" onclick="S.role='driver';authView()">Bus driver</button></div>
@@ -56,12 +56,13 @@ async function auth(){const j={phone:$('#ph').value.trim(),password:$('#pw').val
  const d=await api('/'+S.mode,{json:j});S.token=d.token;localStorage.token=d.token;S.user=d.user;await boot()}
 async function boot(){if(!S.token)return authView();try{S.user=await api('/me');S.routes=await api('/routes')}catch(e){return authView()}
  S.rid=S.rid||(S.routes[0]&&S.routes[0].id);await load();}
-async function load(){if(!S.rid)return home();S.data=await api('/routes/'+S.rid+'/buses');S.times=null;
- if(S.data.unlocked)S.times=await api('/routes/'+S.rid+'/timings');home()}
+async function load(){S.routes=await api('/routes');if(!S.rid&&S.routes[0])S.rid=S.routes[0].id;if(!S.rid)return home();
+ S.data=await api('/routes/'+S.rid+'/buses');S.times=null;if(S.data.unlocked)S.times=await api('/routes/'+S.rid+'/timings');home()}
 function home(){const u=S.user,adm=u.role=='admin';
  $('#app').innerHTML=`<div class="top"><div><h1>Hi, ${esc(u.name)}</h1><p class="mute">${u.role=='driver'?'Driver':adm?'Admin':'Passenger'}</p></div>
  <div><span class="chip">${u.credits} credits</span> <button class="btn ghost" style="width:auto;padding:7px 12px;margin:0" onclick="logout()">Log out</button></div></div>
- <label>Route</label><select onchange="S.rid=+this.value;load()">${S.routes.map(r=>`<option value="${r.id}" ${r.id==S.rid?'selected':''}>${esc(r.name)}</option>`).join('')}</select>
+  <div class="top" style="margin-top:10px"><label style="margin:0">Route</label><button class="btn ghost" style="width:auto;padding:5px 10px;margin:0" onclick="addRouteSheet()">+ Add route (+1 credit)</button></div>
+ <select onchange="S.rid=+this.value;load()">${S.routes.map(r=>`<option value="${r.id}" ${r.id==S.rid?'selected':''}>${esc(r.name)}</option>`).join('')}</select>
  <h2>Buses on this route</h2>${busList()}
   ${adm?'<div id="adm"></div>':''}
  ${u.role=='driver'&&!u.approved?'<p class="mute" style="margin-top:12px">Your driver account is waiting for approval.</p>':''}
@@ -75,7 +76,7 @@ function busList(){const b=S.data.buses;if(!b.length)return'<div class="empty">N
  return`<div class="bus"><div class="main"><div class="pic" ${pic}>${x.photo?'':esc(x.name[0].toUpperCase())}</div><div style="min-width:0"><b>${esc(x.name)}</b>
  <div class="mute">${x.number?esc(x.number):'No number added'}</div>${x.type?`<span class="tag ${x.type}">${x.type=='govt'?'Government':'Private'}</span>`:''}</div></div>${stub}</div>`}).join('')}
 async function unlock(){if(!confirm('Use 1 credit to see timings for this route for 24 hours?'))return;const d=await api('/routes/'+S.rid+'/unlock',{method:'POST'});S.user.credits=d.credits;await load()}
-function sheet(h){$('#sheetbody').innerHTML=h;$('#sheet').classList.add('show')}
+function sheet(h){$('#sheetbody').innerHTML=`<button class="btn ghost" style="width:auto;padding:6px 12px;margin:0 0 10px" onclick="$('#sheet').classList.remove('show')">← Back</button>`+h;$('#sheet').classList.add('show')}
 $('#sheet').onclick=e=>{if(e.target.id=='sheet')$('#sheet').classList.remove('show')};
 
 function logSheet(){
@@ -137,12 +138,13 @@ function sendLog(){
      lat:la,
      lng:ln
    }
- }).then(async d=>{
-   toast(d.message);
+  }).then(async d=>{
+   toast(d.message||'Saved');
    S.user.credits=d.credits;
    $('#sheet').classList.remove('show');
    await load();
  }).catch(()=>{});
+
 
  navigator.geolocation
  ? navigator.geolocation.getCurrentPosition(
@@ -152,6 +154,10 @@ function sendLog(){
    )
  : go(null,null);
 }
+ function addRouteSheet(){sheet(`<h1>Add a route</h1><p class="mute">Earn +1 credit for adding a new route.</p><label>Route name *</label><input id="rn" placeholder="e.g. Salem - Mettur"><button class="btn" onclick="saveRoute()">Create route</button>`)}
+async function saveRoute(){const name=$('#rn').value.trim();if(!name)return toast('Enter a route name');
+ const d=await api('/routes',{json:{name,stops:[]}});S.rid=d.id;if(d.credits!=null)S.user.credits=d.credits;
+ $('#sheet').classList.remove('show');toast('Route added (+1 credit)');await load()}
 async function adminPanel(){const d=await api('/admin/drivers');$('#adm').innerHTML=`<h2>Drivers waiting for approval</h2>`+(d.length?d.map(x=>`<div class="bus"><div class="main"><b>${esc(x.name)}</b><span class="mute">${esc(x.phone)}</span></div><button class="btn" style="width:auto;margin:8px" onclick="approve(${x.id})">Approve</button></div>`).join(''):'<p class="mute">No one is waiting.</p>')}
 async function approve(i){await api('/admin/drivers/'+i+'/approve',{method:'POST'});adminPanel()}
 boot();
