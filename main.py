@@ -147,9 +147,7 @@ def _create_route(r: NewRoute, s: Session, u: User | None = None):
     for i, st in enumerate(r.stops):
         sp = Stop(name=st["name"], lat=st["lat"], lng=st["lng"]); s.add(sp); s.flush()
         s.add(RouteStop(route_id=rt.id, stop_id=sp.id, ord=i, mins=st.get("mins", 0)))
-    if u is not None:
-        credit(s, u, 1, "new route")
-    s.commit()
+        s.commit()
     return {"id": rt.id, "credits": u.credits if u is not None else None}
 @app.post("/api/routes")
 def create_route(r: NewRoute, s: Session = Depends(db), u: User = Depends(me)):
@@ -217,11 +215,15 @@ def add_log(l: NewLog, s: Session = Depends(db), u: User = Depends(me)):
     try: day = dt.date.fromisoformat(l.date) if l.date else dt.date.today(); mins(l.time)
     except Exception: raise HTTPException(400, "Enter a valid time (HH:MM)")
     b = s.get(Bus, l.bus_id) if l.bus_id else None
+        b = s.get(Bus, l.bus_id) if l.bus_id else None
+    new_bus_created = False
     if not b and l.bus_name and l.route_id:
         b = s.query(Bus).filter(Bus.route_id == l.route_id, Bus.name.ilike(l.bus_name.strip())).first()
         if not b:
             b = Bus(name=l.bus_name.strip(), number=(l.bus_number or "").strip() or None, type=l.bus_type or None, route_id=l.route_id)
             s.add(b); s.flush()
+            new_bus_created = True
+
     st = s.get(Stop, l.stop_id) if l.stop_id else None
     if not st and l.stop_name:
         st = s.query(Stop).filter(Stop.name.ilike(l.stop_name.strip())).first()
@@ -249,9 +251,11 @@ def add_log(l: NewLog, s: Session = Depends(db), u: User = Depends(me)):
                 if o.status == "pending":
                     o.status = "verified"; ou = s.get(User, o.user_id); credit(s, ou, 1, "log confirmed"); ou.reliability += 0.05; o.credited = True
     row = Log(bus_id=b.id, stop_id=st.id, user_id=u.id, t=l.time, log_date=day, lat=l.lat, lng=l.lng, dist=dist, weight=w, status=status)
-    if status == "verified": credit(s, u, 2 if w == 3 else 1, "verified log"); u.reliability += 0.05; row.credited = True
+        if status == "verified": credit(s, u, 2 if w == 3 else 1, "verified log"); u.reliability += 0.05; row.credited = True
+    if new_bus_created: credit(s, u, 1, "new bus"); u.credited = getattr(u, "credited", True)
     s.add(row); s.commit()
-    return {"status": status, "credits": u.credits, "message": "Thanks! Credit added." if status == "verified" else "Saved. You earn a credit once another person confirms it."}
+    msg = "New bus added (+1 credit)!" if new_bus_created else ("Thanks! Credit added." if status == "verified" else "Saved. You earn a credit once another person confirms it.")
+    return {"status": status, "credits": u.credits, "new_bus": new_bus_created, "message": msg}
 
 def seed():   # demo data: edit coordinates to the real stops (admin API or here)
     s = SessionLocal()
