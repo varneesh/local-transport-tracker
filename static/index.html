@@ -37,20 +37,76 @@ label{display:block;font-weight:600;margin-top:10px;font-size:.92rem}
 @keyframes spin{to{transform:rotate(360deg)}}
 </style></head><body><div class="wrap" id="app"></div><div id="toast"></div>
 <div class="sheet" id="sheet"><div id="sheetbody"></div></div>
+ <div id="loader" aria-hidden="true">
+    <div class="spinner"></div>
+</div>
 <script>
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js');
 const $=s=>document.querySelector(s);let S={token:localStorage.token,user:null,routes:[],rid:null,data:null,times:null,role:'public',mode:'login'};
 const esc=t=>String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t.h);t.h=setTimeout(()=>t.style.display='none',3500)}
-async function api(p,o={}){const h={...(o.headers||{})};if(S.tok)h.Authorization='Bearer '+S.tok;
- const ld=$('#loader');if(ld)ld.classList.add('show');
- try{
-   return d}finally{if(ld)ld.classList.remove('show')}}
 
- if(o.json){o.body=JSON.stringify(o.json);o.headers['Content-Type']='application/json';o.method='POST'}
- const r=await fetch('/api'+p,o);const d=await r.json().catch(()=>({}));
- if(r.status==401&&S.user){logout();throw 0}
-  if(!r.ok){const msg=Array.isArray(d.detail)?d.detail.map(x=>x.msg||x).join(', '):(typeof d.detail==='object'?JSON.stringify(d.detail):(d.detail||'Something went wrong'));toast(msg);throw d}return d}
+async function api(p, o = {}) {
+    const options = { ...o };
+    const headers = { ...(options.headers || {}) };
+
+    if (S.token) {
+        headers.Authorization = 'Bearer ' + S.token;
+    }
+
+    if (options.json) {
+        options.body = JSON.stringify(options.json);
+        headers['Content-Type'] = 'application/json';
+        options.method = options.method || 'POST';
+        delete options.json;
+    }
+
+    options.headers = headers;
+
+    const ld = $('#loader');
+
+    if (ld) {
+        ld.classList.add('show');
+        ld.setAttribute('aria-hidden', 'false');
+    }
+
+    try {
+        const r = await fetch('/api' + p, options);
+        const d = await r.json().catch(() => ({}));
+
+        if (r.status === 401 && S.user) {
+            logout();
+            throw new Error('Please log in again');
+        }
+
+        if (!r.ok) {
+            const msg = Array.isArray(d.detail)
+                ? d.detail.map(x => x.msg || x).join(', ')
+                : (
+                    typeof d.detail === 'object'
+                        ? JSON.stringify(d.detail)
+                        : (d.detail || 'Something went wrong')
+                );
+
+            toast(msg);
+            throw new Error(msg);
+        }
+
+        return d;
+
+    } catch (error) {
+        if (!(error instanceof Error)) {
+            toast('Unable to connect to server');
+        }
+        throw error;
+
+    } finally {
+        if (ld) {
+            ld.classList.remove('show');
+            ld.setAttribute('aria-hidden', 'true');
+        }
+    }
+}
 function logout(){localStorage.removeItem('token');S.token=null;S.user=null;authView()}
 function authView(){const d=S.role=='driver';$('#app').innerHTML=`<h1>Bus Timing Tracker</h1><p class="mute">Know when your bus really arrives. Share what you see and earn credits.</p>
 <div class="seg"><button class="${d?'':'on'}" onclick="S.role='public';authView()">Passenger</button><button class="${d?'on':''}" onclick="S.role='driver';authView()">Bus driver</button></div>
@@ -162,12 +218,67 @@ function sendLog(){
    )
  : go(null,null);
 }
- function addRouteSheet(){sheet(`<h1>Add a route</h1><p class="mute">Create a route; add a new bus to earn +1 credit.</p><label>Route name *</label><input id="rn" placeholder="e.g. Salem - Mettur"><button class="btn" onclick="saveRoute()">Create route</button>`)}
-async function saveRoute(){const name=$('#rn').value.trim();if(!name)return toast('Enter a route name');
- const d=await api('/routes',{json:{name,stops:[]}});S.rid=d.id;if(d.credits!=null)S.user.credits=d.credits;
- $('#sheet').classList.remove('show');toast('Route added');await load()}
+
+function addRouteSheet() {
+    sheet(`
+        <h1>Add a route</h1>
+        <p class="mute">Create a new route for your local transport network.</p>
+
+        <label>Route name *</label>
+        <input id="rn" placeholder="e.g. Salem - Mettur">
+
+        <button id="createRouteBtn" class="btn" onclick="saveRoute()">
+            Create route
+        </button>
+    `);
+}
+
+async function saveRoute() {
+    const input = $('#rn');
+    const button = $('#createRouteBtn');
+
+    const name = input ? input.value.trim() : '';
+
+    if (!name) {
+        toast('Enter a route name');
+        return;
+    }
+
+    if (button) {
+        button.disabled = true;
+        button.textContent = 'Creating route...';
+    }
+
+    try {
+        const d = await api('/routes', {
+            json: {
+                name: name,
+                stops: []
+            }
+        });
+
+        S.rid = d.id;
+
+        if (d.credits != null && S.user) {
+            S.user.credits = d.credits;
+        }
+
+        $('#sheet').classList.remove('show');
+
+        toast('Route added successfully');
+
+        await load();
+
+    } catch (error) {
+        if (button) {
+            button.disabled = false;
+            button.textContent = 'Create route';
+        }
+    }
+}
+
 async function adminPanel(){const d=await api('/admin/drivers');$('#adm').innerHTML=`<h2>Drivers waiting for approval</h2>`+(d.length?d.map(x=>`<div class="bus"><div class="main"><b>${esc(x.name)}</b><span class="mute">${esc(x.phone)}</span></div><button class="btn" style="width:auto;margin:8px" onclick="approve(${x.id})">Approve</button></div>`).join(''):'<p class="mute">No one is waiting.</p>')}
 async function approve(i){await api('/admin/drivers/'+i+'/approve',{method:'POST'});adminPanel()}
-<div id="loader" aria-hidden="true"><div class="spinner"></div></div>
+
 boot();
 </script></body></html>
